@@ -16,10 +16,15 @@ import altair as alt
 import pandas as pd
 import streamlit as st
 
+import auth
 import financeiro as fin
 
 # ----------------------------------------------------------------- config ---
 st.set_page_config(page_title="Planejamento Financeiro", page_icon="💰", layout="wide")
+
+# Controle de acesso (assinatura). Bloqueia tudo abaixo até o login.
+auth.require_access()
+auth.botao_sair()
 
 MOEDA = st.column_config.NumberColumn(format="R$ %.2f")
 

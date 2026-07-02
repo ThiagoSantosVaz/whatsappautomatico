@@ -34,11 +34,50 @@ pip install -r requirements.txt
 streamlit run streamlit_app.py
 ```
 
+## Acesso por assinatura (Hotmart / Kiwify)
+
+O app tem um **gate de login por e-mail**: só quem estiver na lista de assinantes
+ativos entra. Como o Streamlit Community Cloud **não recebe webhook nem tem banco**,
+o fluxo é dividido em duas peças:
+
+```
+Cliente paga no Kiwify/Hotmart
+        │  webhook (compra aprovada / cancelamento / reembolso)
+        ▼
+Automação (Make, Zapier ou Google Apps Script)   ← recebe o webhook
+        │  adiciona/remove o e-mail
+        ▼
+Planilha Google de assinantes (publicada em CSV)
+        ▲
+        │  o app lê a lista a cada login
+App Streamlit  ← faz o login conferindo o e-mail
+```
+
+### Configuração
+
+1. **Crie uma Planilha Google** com uma coluna `email` e publique em CSV
+   (*Arquivo › Compartilhar › Publicar na web › CSV*).
+2. **Ligue o webhook do Kiwify/Hotmart a uma automação** (Make/Zapier) que, a cada
+   compra aprovada, adiciona o e-mail do comprador na planilha; e a cada
+   cancelamento/reembolso, remove. (No Kiwify: *Apps › Webhooks*; no Hotmart:
+   *Ferramentas › Webhook/Postback*.)
+3. **Configure os segredos** do app (em *Settings › Secrets* no Streamlit Cloud),
+   usando `.streamlit/secrets.toml.example` como modelo:
+   ```toml
+   assinantes_csv_url = "https://docs.google.com/.../pub?output=csv"
+   ```
+   Para testar antes de ligar o webhook, use a lista fixa `assinantes = [...]`.
+
+> Segurança: o gate por e-mail é leve (não valida a identidade). Para verificação
+> forte, dá para evoluir para login Google via `st.login()` (Streamlit ≥ 1.42).
+> Nunca versione o `.streamlit/secrets.toml` real (já está no `.gitignore`).
+
 ## Estrutura
 
 | Arquivo | Papel |
 |---|---|
 | `financeiro.py` | Núcleo de cálculo (funções puras: PMT, montante, projeção) |
 | `streamlit_app.py` | App web interativo |
+| `auth.py` | Gate de acesso por assinatura (login por e-mail) |
 | `gerar_planilha.py` | Gera a planilha Excel com fórmulas |
 | `Planejamento_Financeiro.xlsx` | Planilha pronta para usar |

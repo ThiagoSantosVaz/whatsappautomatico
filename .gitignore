@@ -3,6 +3,9 @@ __pycache__/
 .venv/
 venv/
 
+# segredos (nunca versionar)
+.streamlit/secrets.toml
+
 # artefatos gerados em runtime
 meu_planejamento_financeiro.xlsx
 *.log
