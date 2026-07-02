@@ -7,9 +7,13 @@ de forma interativa: o usuário edita as tabelas e os resultados recalculam na h
 A aposentadoria é o objetivo principal — mostra o montante necessário a partir da
 renda e o aporte mensal para chegar lá.
 
+Recursos: impostos (IR estimado), aportes crescentes, valor nominal vs. hoje,
+simulação da fase de saque (longevidade) e salvar/carregar os dados (JSON).
+
 Rodar localmente:  streamlit run streamlit_app.py
 """
 
+import json
 from io import BytesIO
 
 import altair as alt
@@ -79,6 +83,18 @@ OBJETIVOS_PADRAO = pd.DataFrame([
 ])
 
 CLASSES = ["Renda Fixa", "Ações", "FIIs", "Exterior", "Previdência", "Caixa"]
+PADROES = {"rendas": RENDAS_PADRAO, "despesas": DESPESAS_PADRAO,
+           "investimentos": INVEST_PADRAO, "objetivos": OBJETIVOS_PADRAO}
+
+
+# ------------------------------------------- estado para salvar/carregar ---
+if "nonce" not in st.session_state:
+    st.session_state.nonce = 0
+
+
+def dados_editor(nome: str) -> pd.DataFrame:
+    """Dados iniciais de um editor: os importados (se houver) ou o padrão."""
+    return st.session_state.get(f"data_{nome}", PADROES[nome])
 
 
 # --------------------------------------------------- premissas (sidebar) ---
@@ -88,10 +104,24 @@ st.sidebar.caption("Mude aqui e o plano inteiro recalcula. As taxas são reais (
 inflacao = st.sidebar.slider("Inflação de referência (a.a.)", 0.0, 0.15, 0.045, 0.005, format="%.3f")
 rentab = st.sidebar.slider("Rentabilidade real (a.a.)", 0.0, 0.12, 0.05, 0.005, format="%.3f")
 taxa_retirada = st.sidebar.slider("Taxa de retirada segura (a.a.)", 0.02, 0.07, 0.04, 0.005, format="%.3f")
+
 st.sidebar.divider()
 idade_atual = st.sidebar.number_input("Idade atual", 18, 80, 30)
 idade_apos = st.sidebar.number_input("Idade para se aposentar", int(idade_atual) + 1, 90, 65)
 perc_renda = st.sidebar.slider("% da renda desejada na aposentadoria", 0.3, 1.2, 0.80, 0.05)
+
+st.sidebar.divider()
+considerar_ir = st.sidebar.toggle("Considerar impostos (IR)", value=False,
+                                  help="Aplica uma estimativa de IR como redução na rentabilidade líquida.")
+ir_rend = st.sidebar.slider("IR estimado sobre rendimentos", 0.0, 0.275, 0.15, 0.005,
+                            format="%.3f", disabled=not considerar_ir,
+                            help="Sugestão pela sua carteira aparece na aba Investimentos.")
+crescimento_aportes = st.sidebar.slider("Crescimento real dos aportes (a.a.)", 0.0, 0.10, 0.0, 0.005,
+                                        format="%.3f",
+                                        help="Seus aportes sobem acima da inflação a cada ano (ex.: carreira).")
+
+# rentabilidade efetivamente usada nos cálculos
+taxa_liq = fin.rentabilidade_liquida(rentab, ir_rend) if considerar_ir else rentab
 
 
 # ------------------------------------------------------------- cabeçalho ---
@@ -99,7 +129,7 @@ st.title("💰 Planejamento Financeiro Familiar")
 st.caption("Orçamento • Investimentos • Objetivos de Vida • Aposentadoria — a partir da sua renda.")
 
 abas = st.tabs([
-    "🏠 Início", "📊 Orçamento", "📈 Investimentos", "🎯 Objetivos", "🌴 Aposentadoria", "⬇️ Exportar",
+    "🏠 Início", "📊 Orçamento", "📈 Investimentos", "🎯 Objetivos", "🌴 Aposentadoria", "⬇️ Dados",
 ])
 
 
@@ -110,16 +140,16 @@ with abas[1]:
     with col_r:
         st.markdown("**Rendas**")
         rendas = st.data_editor(
-            RENDAS_PADRAO, num_rows="dynamic", use_container_width=True,
-            column_config={"Valor": MOEDA}, key="rendas")
+            dados_editor("rendas"), num_rows="dynamic", use_container_width=True,
+            column_config={"Valor": MOEDA}, key=f"rendas_{st.session_state.nonce}")
     with col_d:
         st.markdown("**Despesas**")
         despesas = st.data_editor(
-            DESPESAS_PADRAO, num_rows="dynamic", use_container_width=True,
+            dados_editor("despesas"), num_rows="dynamic", use_container_width=True,
             column_config={
                 "Valor": MOEDA,
                 "Tipo": st.column_config.SelectboxColumn(options=["Necessidade", "Desejo"]),
-            }, key="despesas")
+            }, key=f"despesas_{st.session_state.nonce}")
 
 renda_total = float(pd.to_numeric(rendas["Valor"], errors="coerce").fillna(0).sum())
 despesas_total = float(pd.to_numeric(despesas["Valor"], errors="coerce").fillna(0).sum())
@@ -156,21 +186,21 @@ with abas[1]:
 # ============================================================ Investimentos ==
 with abas[2]:
     st.subheader("Carteira de investimentos")
-    objetivos_disponiveis = ["Reserva de emergência", "Aposentadoria"] + \
-        OBJETIVOS_PADRAO["Objetivo"].tolist()
     investimentos = st.data_editor(
-        INVEST_PADRAO, num_rows="dynamic", use_container_width=True,
+        dados_editor("investimentos"), num_rows="dynamic", use_container_width=True,
         column_config={
             "Valor": MOEDA,
             "Classe": st.column_config.SelectboxColumn(options=CLASSES),
-        }, key="investimentos")
+        }, key=f"investimentos_{st.session_state.nonce}")
 
-patrimonio_total = float(pd.to_numeric(investimentos["Valor"], errors="coerce").fillna(0).sum())
 inv = investimentos.copy()
 inv["Valor"] = pd.to_numeric(inv["Valor"], errors="coerce").fillna(0)
+patrimonio_total = float(inv["Valor"].sum())
 patrimonio_apos = float(inv.loc[inv["Objetivo"] == "Aposentadoria", "Valor"].sum())
 reserva_atual = float(inv.loc[inv["Objetivo"] == "Reserva de emergência", "Valor"].sum())
 reserva_alvo = 6 * despesas_total
+aloc = inv.groupby("Classe", as_index=False)["Valor"].sum()
+ir_sugerido = fin.carga_tributaria_estimada(dict(zip(aloc["Classe"], aloc["Valor"])))
 
 with abas[2]:
     c1, c2, c3 = st.columns(3)
@@ -180,26 +210,28 @@ with abas[2]:
               f"{(reserva_atual / reserva_alvo if reserva_alvo else 0):.0%} da meta",
               help=f"Meta: {brl_md(reserva_alvo)} (6× despesas) · Atual: {brl_md(reserva_atual)}")
 
-    aloc = inv.groupby("Classe", as_index=False)["Valor"].sum()
     if patrimonio_total > 0 and not aloc.empty:
         pizza = alt.Chart(aloc).mark_arc(innerRadius=60).encode(
             theta="Valor:Q", color=alt.Color("Classe:N", title="Classe"),
             tooltip=["Classe", alt.Tooltip("Valor:Q", format=",.2f")],
         ).properties(height=280, title="Alocação por classe")
         st.altair_chart(pizza, use_container_width=True)
+    st.caption(f"💡 IR estimado sobre os rendimentos desta carteira: **{ir_sugerido:.1%}**. "
+               "Ajuste o campo *IR estimado* na barra lateral para esse valor se quiser "
+               "considerar impostos.")
 
 
 # ============================================================== Objetivos ==
 with abas[3]:
     st.subheader("Objetivos de vida")
-    st.caption("O aporte mensal é calculado com a rentabilidade real das premissas. "
+    st.caption("O aporte mensal usa a rentabilidade líquida das premissas. "
                "O 'já acumulado' vem dos investimentos vinculados a cada objetivo.")
     objetivos = st.data_editor(
-        OBJETIVOS_PADRAO, num_rows="dynamic", use_container_width=True,
+        dados_editor("objetivos"), num_rows="dynamic", use_container_width=True,
         column_config={
             "Valor alvo": MOEDA,
             "Prioridade": st.column_config.SelectboxColumn(options=["Alta", "Média", "Baixa"]),
-        }, key="objetivos")
+        }, key=f"objetivos_{st.session_state.nonce}")
 
 obj = objetivos.copy()
 obj["Valor alvo"] = pd.to_numeric(obj["Valor alvo"], errors="coerce").fillna(0)
@@ -207,15 +239,18 @@ obj["Prazo (anos)"] = pd.to_numeric(obj["Prazo (anos)"], errors="coerce").fillna
 obj["Já acumulado"] = obj["Objetivo"].map(
     lambda o: float(inv.loc[inv["Objetivo"] == o, "Valor"].sum()))
 obj["Aporte mensal"] = obj.apply(
-    lambda r: fin.aporte_para_meta(r["Valor alvo"], r["Já acumulado"], r["Prazo (anos)"], rentab),
+    lambda r: fin.aporte_inicial_para_meta(
+        r["Valor alvo"], r["Já acumulado"], int(r["Prazo (anos)"]), taxa_liq, crescimento_aportes),
     axis=1)
 
-# aposentadoria entra como o objetivo principal
+# aposentadoria (objetivo principal)
 res_apos = fin.calcular_aposentadoria(
-    renda_total, perc_renda, idade_atual, idade_apos, patrimonio_apos, taxa_retirada, rentab)
+    renda_total, perc_renda, idade_atual, idade_apos, patrimonio_apos, taxa_retirada, taxa_liq)
+aporte_apos = fin.aporte_inicial_para_meta(
+    res_apos.montante_necessario, patrimonio_apos, res_apos.anos, taxa_liq, crescimento_aportes)
 
 aportes_objetivos = float(obj["Aporte mensal"].sum())
-total_aportes = aportes_objetivos + res_apos.aporte_mensal
+total_aportes = aportes_objetivos + aporte_apos
 
 with abas[3]:
     st.dataframe(
@@ -227,18 +262,24 @@ with abas[3]:
 # =========================================================== Aposentadoria ==
 with abas[4]:
     st.subheader("🌴 Aposentadoria — o objetivo principal")
+    rotulo_aporte = "APORTE MENSAL INICIAL" if crescimento_aportes > 0 else "APORTE MENSAL NECESSÁRIO"
     c1, c2, c3 = st.columns(3)
     c1.metric("Renda mensal desejada", brl(res_apos.renda_desejada_mensal),
               help=f"{perc_renda:.0%} da renda atual")
-    c2.metric("MONTANTE NECESSÁRIO", brl(res_apos.montante_necessario),
+    c2.metric("MONTANTE NECESSÁRIO (hoje)", brl(res_apos.montante_necessario),
               help="Renda anual desejada ÷ taxa de retirada (regra dos 4%)")
-    c3.metric("APORTE MENSAL NECESSÁRIO", brl(res_apos.aporte_mensal),
-              help=f"Para acumular a meta em {res_apos.anos} anos")
+    c3.metric(rotulo_aporte, brl(aporte_apos),
+              help=f"Para acumular a meta em {res_apos.anos} anos"
+                   + (f", começando e subindo {crescimento_aportes:.1%} ao ano" if crescimento_aportes > 0 else ""))
 
+    montante_nominal = fin.para_nominal(res_apos.montante_necessario, res_apos.anos, inflacao)
     c4, c5, c6 = st.columns(3)
-    c4.metric("Patrimônio hoje (aposentadoria)", brl(res_apos.patrimonio_atual))
-    c5.metric("Valor futuro sem novos aportes", brl(res_apos.valor_futuro_patrimonio))
-    c6.metric("Falta acumular", brl(res_apos.falta_acumular))
+    c4.metric("Montante em valor nominal", brl(montante_nominal),
+              help=f"O mesmo poder de compra, em reais de daqui a {res_apos.anos} anos "
+                   f"(inflação {inflacao:.1%} a.a.)")
+    c5.metric("Patrimônio hoje (aposentadoria)", brl(res_apos.patrimonio_atual))
+    c6.metric("Rentabilidade usada", f"{taxa_liq:.2%}",
+              help="Líquida de IR" if considerar_ir else "Bruta (sem impostos)")
 
     if total_aportes <= saldo_mensal:
         st.success(f"✅ O plano cabe no orçamento: aportes de {brl_md(total_aportes)} "
@@ -247,9 +288,9 @@ with abas[4]:
         st.error(f"⚠️ O plano NÃO cabe: aportes de {brl_md(total_aportes)} superam o saldo "
                  f"mensal de {brl_md(saldo_mensal)}. Ajuste despesas, prazos ou premissas.")
 
-    # projeção ano a ano
-    proj = fin.projecao_patrimonio(
-        res_apos.patrimonio_atual, res_apos.aporte_mensal, res_apos.anos, rentab)
+    # projeção da acumulação (com aportes crescentes, se houver)
+    proj = fin.projecao_crescente(
+        res_apos.patrimonio_atual, aporte_apos, res_apos.anos, taxa_liq, crescimento_aportes)
     if proj:
         df_proj = pd.DataFrame({
             "Idade": [idade_atual + ano for ano, *_ in proj],
@@ -257,16 +298,41 @@ with abas[4]:
             "Meta": res_apos.montante_necessario,
         })
         df_long = df_proj.melt("Idade", var_name="Série", value_name="Valor")
-        linha = alt.Chart(df_long).mark_line(point=False).encode(
+        linha = alt.Chart(df_long).mark_line().encode(
             x=alt.X("Idade:Q", title="Idade"),
             y=alt.Y("Valor:Q", title="Patrimônio (R$)", axis=alt.Axis(format="~s")),
             color=alt.Color("Série:N", scale=alt.Scale(
                 domain=["Patrimônio projetado", "Meta"], range=["#2E75B6", "#C0504D"])),
             tooltip=["Idade", "Série", alt.Tooltip("Valor:Q", format=",.0f")],
-        ).properties(height=340, title="Evolução do patrimônio × meta")
+        ).properties(height=320, title="Acumulação: patrimônio × meta")
         st.altair_chart(linha, use_container_width=True)
 
-    # cenários de taxa de retirada
+    # ---- fase de saque (longevidade) ----
+    st.markdown("### 💸 Fase de aposentadoria — quanto dura o dinheiro")
+    retirada = st.number_input(
+        "Quanto pretende sacar por mês (em moeda de hoje)", min_value=0.0,
+        value=float(round(res_apos.renda_desejada_mensal, 2)), step=100.0)
+    dur = fin.anos_ate_esgotar(res_apos.montante_necessario, retirada, taxa_liq)
+    if dur is None:
+        st.success(f"♾️ Com {brl_md(retirada)}/mês e retorno real líquido de {taxa_liq:.1%}, "
+                   "o patrimônio é praticamente **perpétuo** — você saca menos do que rende.")
+    else:
+        st.warning(f"⏳ Com {brl_md(retirada)}/mês, o patrimônio **dura ~{dur} anos** "
+                   f"(até os {idade_apos + dur} anos). Saque menos ou acumule mais para durar mais.")
+    saques = fin.simular_retiradas(res_apos.montante_necessario, retirada, taxa_liq, anos_max=50)
+    if saques:
+        df_saq = pd.DataFrame({
+            "Idade": [idade_apos + ano for ano, _ in saques],
+            "Saldo": [saldo for _, saldo in saques],
+        })
+        area = alt.Chart(df_saq).mark_area(opacity=0.6, color="#2E75B6").encode(
+            x=alt.X("Idade:Q", title="Idade"),
+            y=alt.Y("Saldo:Q", title="Saldo (R$)", axis=alt.Axis(format="~s")),
+            tooltip=["Idade", alt.Tooltip("Saldo:Q", format=",.0f")],
+        ).properties(height=240, title="Saldo ao longo da aposentadoria")
+        st.altair_chart(area, use_container_width=True)
+
+    # ---- cenários de taxa de retirada ----
     st.markdown("**Cenários de taxa de retirada**")
     taxas = [0.03, 0.035, 0.04, 0.045]
     cenarios = pd.DataFrame({
@@ -275,7 +341,8 @@ with abas[4]:
             fin.montante_aposentadoria(res_apos.renda_desejada_mensal, t) for t in taxas],
     })
     cenarios["Aporte mensal"] = cenarios["Montante necessário"].map(
-        lambda m: fin.aporte_para_meta(m, res_apos.patrimonio_atual, res_apos.anos, rentab))
+        lambda m: fin.aporte_inicial_para_meta(
+            m, res_apos.patrimonio_atual, res_apos.anos, taxa_liq, crescimento_aportes))
     st.dataframe(
         cenarios, use_container_width=True, hide_index=True,
         column_config={
@@ -300,28 +367,28 @@ with abas[0]:
         st.warning("⚠️ Situação: o plano não cabe no orçamento — reveja despesas, prazos ou premissas.")
 
     st.markdown(
-        "**Como usar:** ajuste as premissas na barra lateral e preencha as tabelas nas abas "
-        "*Orçamento*, *Investimentos* e *Objetivos*. Tudo recalcula na hora. A aba "
-        "*Aposentadoria* mostra, a partir da sua renda, quanto você precisa acumular e o "
-        "aporte mensal para chegar lá. Em *Exportar*, baixe tudo em Excel.")
+        "**Como usar:** ajuste as premissas na barra lateral (inclusive impostos e crescimento "
+        "dos aportes) e preencha as tabelas nas abas *Orçamento*, *Investimentos* e *Objetivos*. "
+        "Tudo recalcula na hora. A aba *Aposentadoria* mostra quanto você precisa acumular, o "
+        "aporte mensal e por quanto tempo o dinheiro dura. Em *Dados*, salve ou carregue seu "
+        "preenchimento e exporte para Excel.")
 
 
-# =============================================================== Exportar ==
-def gerar_xlsx() -> bytes:
-    """Snapshot dos dados e resultados atuais em um arquivo Excel."""
+# =============================================================== Dados ==
+def snapshot_xlsx() -> bytes:
     buffer = BytesIO()
     resumo = pd.DataFrame({
         "Indicador": [
             "Renda mensal", "Despesas mensais", "Saldo mensal", "Taxa de poupança",
             "Patrimônio total", "Patrimônio p/ aposentadoria", "Renda desejada na aposentadoria",
-            "Montante necessário", "Aporte mensal p/ aposentadoria",
-            "Aporte total do plano", "Anos até a aposentadoria",
+            "Montante necessário (hoje)", "Montante nominal", "Aporte mensal p/ aposentadoria",
+            "Aporte total do plano", "Rentabilidade usada", "Anos até a aposentadoria",
         ],
         "Valor": [
             renda_total, despesas_total, saldo_mensal, f"{taxa_poupanca:.1%}",
             patrimonio_total, patrimonio_apos, res_apos.renda_desejada_mensal,
-            res_apos.montante_necessario, res_apos.aporte_mensal,
-            total_aportes, res_apos.anos,
+            res_apos.montante_necessario, montante_nominal, aporte_apos,
+            total_aportes, f"{taxa_liq:.2%}", res_apos.anos,
         ],
     })
     with pd.ExcelWriter(buffer, engine="openpyxl") as writer:
@@ -333,11 +400,46 @@ def gerar_xlsx() -> bytes:
     return buffer.getvalue()
 
 
+def config_json() -> str:
+    return json.dumps({
+        "premissas": {
+            "inflacao": inflacao, "rentab": rentab, "taxa_retirada": taxa_retirada,
+            "idade_atual": int(idade_atual), "idade_apos": int(idade_apos),
+            "perc_renda": perc_renda, "considerar_ir": considerar_ir,
+            "ir_rend": ir_rend, "crescimento_aportes": crescimento_aportes,
+        },
+        "rendas": rendas.to_dict(orient="list"),
+        "despesas": despesas.to_dict(orient="list"),
+        "investimentos": investimentos.to_dict(orient="list"),
+        "objetivos": objetivos.to_dict(orient="list"),
+    }, ensure_ascii=False, indent=2)
+
+
 with abas[5]:
-    st.subheader("Exportar")
+    st.subheader("Salvar e carregar")
+    st.markdown("**Salvar** o preenchimento atual (para continuar depois):")
+    st.download_button("💾 Baixar configuração (JSON)", data=config_json(),
+                       file_name="meu_planejamento.json", mime="application/json")
+
+    st.markdown("**Carregar** um arquivo salvo:")
+    up = st.file_uploader("Selecione um JSON exportado aqui", type=["json"])
+    if up is not None and st.button("Carregar dados do arquivo"):
+        try:
+            cfg = json.load(up)
+            for nome in PADROES:
+                if nome in cfg:
+                    st.session_state[f"data_{nome}"] = pd.DataFrame(cfg[nome])
+            st.session_state.nonce += 1  # força os editores a recarregarem
+            st.success("Dados carregados! As tabelas foram atualizadas. "
+                       "Reajuste as premissas na barra lateral conforme o arquivo, se quiser.")
+            st.rerun()
+        except Exception as e:
+            st.error(f"Não consegui ler o arquivo: {e}")
+
+    st.divider()
+    st.markdown("**Exportar para Excel** (snapshot dos números atuais):")
     st.download_button(
-        "⬇️ Baixar meus dados em Excel (snapshot)", data=gerar_xlsx(),
+        "⬇️ Baixar Excel", data=snapshot_xlsx(),
         file_name="meu_planejamento_financeiro.xlsx",
         mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
-    st.caption("Snapshot dos números atuais. Para a planilha com fórmulas ao vivo, use o "
-               "arquivo `Planejamento_Financeiro.xlsx` do repositório.")
+    st.caption("Para a planilha com fórmulas ao vivo, use o `Planejamento_Financeiro.xlsx` do repositório.")

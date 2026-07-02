@@ -27,7 +27,14 @@ python3 gerar_planilha.py
 
 ## App web (Streamlit)
 
-Mesmo fluxo, de forma interativa: ajuste as premissas na barra lateral, preencha as tabelas e os resultados recalculam na hora. A aba *Aposentadoria* mostra o montante necessário e o aporte mensal, com gráfico de projeção; a aba *Exportar* baixa os números em Excel.
+Mesmo fluxo, de forma interativa: ajuste as premissas na barra lateral, preencha as tabelas e os resultados recalculam na hora. A aba *Aposentadoria* mostra o montante necessário e o aporte mensal, com gráfico de projeção; a aba *Dados* salva/carrega o preenchimento e exporta para Excel.
+
+Recursos adicionais:
+- **Impostos (IR)** — toggle na barra lateral que aplica uma estimativa de IR como redução na rentabilidade líquida (a aba *Investimentos* sugere a alíquota pela sua carteira: previdência 10%, ações 15%, FIIs 20% etc.).
+- **Aportes crescentes** — os aportes podem subir acima da inflação a cada ano (ex.: evolução de carreira), reduzindo o aporte inicial necessário.
+- **Valor nominal × hoje** — o montante aparece também em reais do futuro (corrigido pela inflação).
+- **Fase de saque (longevidade)** — simula por quantos anos o patrimônio dura na aposentadoria conforme quanto você saca por mês.
+- **Salvar/carregar (JSON)** — exporte o preenchimento e importe depois para continuar de onde parou.
 
 ```bash
 pip install -r requirements.txt
