@@ -22,7 +22,7 @@ Uso:  python3 gerar_planilha.py
 from openpyxl import Workbook
 from openpyxl.chart import LineChart, PieChart, Reference
 from openpyxl.formatting.rule import CellIsRule, FormulaRule
-from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
+from openpyxl.styles import Alignment, Border, Font, PatternFill, Protection, Side
 from openpyxl.utils import get_column_letter
 from openpyxl.workbook.defined_name import DefinedName
 from openpyxl.worksheet.datavalidation import DataValidation
@@ -98,6 +98,7 @@ def entrada(cel, valor=None, fmt=None):
         cel.value = valor
     cel.fill = FILL_ENTRADA
     cel.border = BORDA_FINA
+    cel.protection = Protection(locked=False)  # única célula editável com a aba protegida
     if fmt:
         cel.number_format = fmt
 
@@ -151,6 +152,8 @@ def aba_inicio(wb):
     for i, txt in enumerate(instrucoes):
         ws[f"B{6 + i}"] = txt
         ws[f"B{6 + i}"].font = Font(size=10)
+    nota(ws["B12"], "As abas estão protegidas: só as células amarelas aceitam edição (evita quebrar "
+                    "fórmulas). Para liberar tudo: Revisão › Desproteger Planilha (sem senha).")
 
     secao(ws, 13, "PREMISSAS AJUSTÁVEIS  (edite as células amarelas — toda a planilha recalcula)", "E")
     premissas = [
@@ -661,6 +664,20 @@ def definir_nomes(wb):
         wb.defined_names.add(DefinedName(nome, attr_text=ref))
 
 
+def proteger_abas(wb):
+    """Protege cada aba deixando apenas as células amarelas (entrada) editáveis.
+
+    É proteção de USABILIDADE — evita apagar fórmulas por acidente. Não é
+    segurança: sem senha, o usuário pode liberar em Revisão > Desproteger Planilha
+    caso queira editar a estrutura.
+    """
+    for ws in wb.worksheets:
+        ws.protection.sheet = True               # sem senha: fácil de desproteger
+        ws.protection.selectLockedCells = False  # ainda dá para selecionar tudo
+        ws.protection.selectUnlockedCells = False
+        ws.protection.formatCells = False        # permite ajustar formatação, se quiser
+
+
 def main():
     wb = Workbook()
     aba_inicio(wb)
@@ -670,6 +687,7 @@ def main():
     aba_objetivos(wb)
     aba_aposentadoria(wb)
     definir_nomes(wb)
+    proteger_abas(wb)
     wb.save(ARQUIVO)
     print(f"Planilha gerada: {ARQUIVO}")
 

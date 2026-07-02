@@ -1,0 +1,8 @@
+__pycache__/
+*.pyc
+.venv/
+venv/
+
+# artefatos gerados em runtime
+meu_planejamento_financeiro.xlsx
+*.log
